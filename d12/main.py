@@ -1,3 +1,4 @@
+from numpy import rec
 import sys
 from functools import cache
 from collections import deque
@@ -9,73 +10,111 @@ DIRS = [
     -1j,
 ]
 
-class Map:
-    label: str
-    width: int
-    graph: dict[complex, list[tuple[complex, complex]]]
-    recursive: dict[complex, str]
-    mundane_free: set[complex]
+WIDTH = 0
 
-    def __init__(self, block: str):
-        parts = block.split("\n\n")
-        self.label = parts[0][6]
+name_to_recursive = {}
+name_to_mundane = {}
 
-        self.recursive = {}
-        for r, line in enumerate(parts[1].splitlines()):
-            for c, ch in enumerate(line):
-                self.recursive[r + 1j * c] = ch
+for block in sys.stdin.read().split("\n\n\n"):
+    parts = block.split("\n\n")
+    name = parts[0][6]
 
-        self.mundane_free = set()
-        for r, line in enumerate(parts[1].splitlines()):
-            for c, ch in enumerate(line):
-                if ch == ".":
-                    self.mundane_free.add(r + 1j * c)
-        self.width = len(parts[1].splitlines())
+    recursive = {}
+    for r, line in enumerate(parts[1].splitlines()):
+        for c, ch in enumerate(line):
+            recursive[r + 1j * c] = ch
+    name_to_recursive[name] = recursive 
 
-    def rec_str(self) -> str:
-        out = ""
-        for r in range(self.width):
-            for c in range(self.width):
-                out += self.recursive[r + 1j * c]
-            if r != self.width - 1:
-                out += "\n"
-        return out
+    mundane_free = set()
+    for r, line in enumerate(parts[2].splitlines()):
+        for c, ch in enumerate(line):
+            if ch == ".":
+                mundane_free.add(r + 1j * c)
+    name_to_mundane[name] = mundane_free
 
-    def entrances(self) -> list[tuple[complex, complex]]:
-        mid = (self.width - 1) / 2
-        return [
-            (mid, -1j),
-            (1j * mid, -1),
-            (mid + 1j * (self.width - 1), 1j),
-            ((self.width - 1) + 1j * mid, 1),
-        ]
-    
-    def dists_single(self, start: complex):
-        visited = set()
-        q = deque()
-        q.append((0, start))
-        while len(q) > 0:
-            d, cur = q.popleft()
+    width = len(parts[1].splitlines())
+    WIDTH = width
 
-        pass
+HW = (WIDTH - 1) // 2
 
-    def dists_mundane(self) -> dict[complex, list[tuple[complex, complex]]]:
+def solve_mundane(map_label: str, start_dr: complex) -> dict[complex, int]:
+    mundane = name_to_mundane[map_label]
+    diff = HW 
+    mid = (1 + 1j)*HW
 
-        return {}
+    dir_to_p = {
+        dr: dr*diff + mid 
+        for dr in DIRS
+    }
 
+    dist_to = {}
+    q = deque()
+    start = start_dr*diff + mid
+    q.append((0, start ))
+    while len(q) > 0:
+        d, cur = q.popleft()
+        if cur in dist_to:
+            continue
+        dist_to[cur] = d
+        for dr in DIRS:
+            if cur + dr in mundane:
+                q.append((d+1, cur + dr))
+
+    out = {}
+    for dr, exit in dir_to_p.items():
+        if exit != start and exit in dist_to:
+            out[dr] = dist_to[exit]
+    return out
 
 @cache
-def dists(mp_name: str, expands: int) -> dict[complex, list[tuple[complex, complex]]]:
-    mp = name_to_map[mp_name]
+def dists_single(mp_name: str, start_dr, expands: int) -> dict[complex, int]:
+    recursive = name_to_recursive[mp_name]
+    diff = HW 
+    mid = (1 + 1j)*HW
+
+    dist_to = {}
+    q = deque()
+    start = (start_dr, start_dr*diff + mid)
+    q.append((0, start))
+    while len(q) > 0:
+        d, cur = q.popleft()
+        if cur in dist_to:
+            continue
+        dist_to[cur] = d
+        cur_dr, cur_p = cur
+
+        dists_all = dists(recursive[cur_p] ,expands-1)
+
+        for exit_dr, dist in dists_all[cur_dr].items():
+            if cur_p + exit_dr in recursive:
+                q.append((dist + d + 1, (-exit_dr, cur_p + exit_dr)))
+        
+    out = {}
+    for exit_dr in DIRS:
+        exit_p = exit_dr*diff + mid
+        
+        mn = float("inf")
+        dists_entrances =dists(recursive[exit_p], expands-1)
+        for dr, d in dists_entrances[exit_dr].items():
+            if (dr, exit_p) in dist_to:
+                mn = min(mn, d + dist_to[(dr, exit_p)])
+        if mn != float("inf"):
+            out[exit_dr] = mn
+    return out
+
+@cache
+def dists(mp_name: str, expands: int) -> dict[complex, dict[complex, int]]:
     if expands == 0:
-        pass
+        out = {}
+        for dr in DIRS:
+            out[dr] = solve_mundane(mp_name, dr)
+    else:
+        out = {}
+        for dr in DIRS:
+            out[dr] = dists_single(mp_name, dr, expands)
+    return out
 
-    return {}
+print(solve_mundane("T", -1))
+print(WIDTH)
 
-
-name_to_map = {}
-for block in sys.stdin.read().split("\n\n\n"):
-    mp = Map(block)
-    name_to_map[mp.label] = mp
-
-print(name_to_map["T"].rec_str())
+print(dists("T", 9)[-1j][1j])
