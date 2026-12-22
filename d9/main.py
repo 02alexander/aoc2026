@@ -105,7 +105,7 @@ def must_connect(cord,  dr: complex) -> bool:
         return False
     return len(connections[cord+dr]) == 1 and -dr in directions(cord+dr)
 
-def get_valid_joints(cord: complex) -> list[str]:
+def get_valid_joints(cord: complex, check_loops=True) -> list[str]:
     joints = connections[cord]
     for dr in (1, -1, 1j, -1j):
         if must_connect(cord, dr):
@@ -115,12 +115,16 @@ def get_valid_joints(cord: complex) -> list[str]:
             joints = remove_direction(joints, dr)
             # assert(len(connections[cord]) > 0)
     # return joints
-    nw_joints = []
-    for jnt in joints:
-        if not closes_loop(cord, jnt):
-            nw_joints.append(jnt)
-    return nw_joints
-    
+
+    if check_loops:
+        nw_joints = []
+        for jnt in joints:
+            if not create_invalid_loop(cord, jnt):
+                nw_joints.append(jnt)
+        return nw_joints
+    else:
+        return joints
+
 
 def fill_singular() -> bool:
     """
@@ -137,6 +141,7 @@ def fill_singular() -> bool:
         if set(nw) != set(connections[cord]):
             change = True
             connections[cord] = nw
+            # update_dsu(cord)
 
     return change
 
@@ -148,11 +153,12 @@ def part1():
 def loop_rep(cord: complex) -> int:
     return dsu.rep(cord_to_dsuid[cord])
 
-def closes_loop(cord: complex, jnt: str) -> bool:
+def create_invalid_loop(cord: complex, jnt: str) -> bool:
     nbs = [cord+dr for dr in connectors[jnt] if cord+dr in connections]
     if len(nbs) <2 :
         return False  
-    return loop_rep(nbs[0]) == loop_rep(nbs[1])
+    # return loop_rep(nbs[0]) == loop_rep(nbs[1])
+    return loop_rep(nbs[0]) == loop_rep(nbs[1]) and dsu.size[loop_rep(nbs[0])] != end_loop_len
 
 def update_dsu(cord: complex):
     joints = connections[cord]
@@ -200,48 +206,72 @@ def fill_pairs() -> bool:
             update_dsu(cord)
     return change
 
-def part2():
-    change = True
-    while change:
-        change = False
-        if fill_singular():
-            change = True
-            print(len(undetermined))
-        if fill_pairs():
-            change = True
-            print(len(undetermined))
+def free_nbs(cord: complex) -> list[complex]:
+    assert len(connections[cord]) == 1
+    dirs = connectors[connections[cord][0]]
+    return [ cord+dr for dr in dirs if len(connections[cord+dr]) > 1]
 
-            # for df_nb in (1, 1j):
-            #     nb = cord + df_nb
-            #     if nb not in connections:
-            #         continue
 
-            #     old_joints = connections[nb]
-            #     valid_joints = []
-            #     for jnt in old_joints:
-            #         connections[nb] = [jnt]
-
-            #         if closes_loop(cord, jnt):
-            #             continue
-                    
-            #         valid = True
-            #         for dr in (1, -1, 1j, -1j):
-            #             if dr + nb not in connections:
-            #                 continue
-            #             if len(forced_joints(dr+nb)) == 0:
-            #                 valid = False
-            #                 break
-                    
+def is_valid(cord: complex, jnt: str, depth: int) -> bool:
+    """Returns False iff its invalid. May give false positives"""
+    # print(f"is_valid({cord}, {jnt}, {depth})")
+    if jnt not in get_valid_joints(cord):
+        return False
+    if depth == 0:
+        return True
     
-            #         if valid:
-            #             valid_joints.append(jnt)
-                
-            #     if len(valid_joints) == 0:
-            #         print_mp()
-            #     assert(len(valid_joints) > 0)
-            #     if set(valid_joints) != set(old_joints):
-            #         change = True
-            #         connections[nb] = valid_joints
+    old_joints = connections[cord]
+    old_parent = list(dsu.parent)
+    old_size = list(dsu.size)
+    connections[cord] = [jnt]
+    update_dsu(cord)
+
+    valid = False
+    nbs = free_nbs(cord)
+    if len(nbs) != 1:
+        valid = True
+    else:
+        for nb_jnt in connections[nbs[0]]:
+            if is_valid(nbs[0], nb_jnt, depth-1):
+                valid = True
+                break
+    
+    dsu.parent = old_parent
+    dsu.size = old_size
+    connections[cord] = old_joints
+
+    return valid
+
+def part2():
+    depth = 0
+    while True:
+
+        change = False
+        for cord in list(undetermined):
+            if len(connections[cord])  == 1:
+                undetermined.remove(cord)
+                continue
+            
+            valid_joints = []
+            old_joints = connections[cord]
+            for jnt in connections[cord]:
+                if is_valid(cord, jnt, depth):
+                    valid_joints.append(jnt)
+            
+            if set(old_joints) != set(valid_joints):
+                change = True
+                connections[cord] = valid_joints
+                update_dsu(cord)
+
+        if depth > 4:
+            break
+        
+        if not change:
+            depth += 1
+        else:
+            depth = 0
+        print(len(undetermined))
+
     print(print_time())
 
 cl = list(connectors.keys())
@@ -269,14 +299,13 @@ for r, line in enumerate(inp):
         elif ch != "#":
             connections[cord] = [ch]
 
+end_loop_len = len(connections.keys())
 print({cord: dsu.rep(cord_to_dsuid[cord])  for cord in connections})
 
 
-print_mp()
+# print_mp()
 for cord in connections:
     update_dsu(cord)
-
-print({cord: dsu.rep(cord_to_dsuid[cord])  for cord in connections})
 
 undetermined = set(connections.keys())
 
@@ -284,14 +313,17 @@ part1()
 for cord in connections:
     update_dsu(cord)
 
-# print_mp()
-# connections[(1+1j)] = ["-"]
-# update_dsu(1+1j)
-# print(loop_rep(1j), loop_rep(1))
-# print()
-# print_mp()
-# print(get_valid_joints(1+2j))
-
 print("============= part2")
 part2()
-print_mp()
+
+assert(len(undetermined) == 1)
+last = next(iter(undetermined))
+connections[last] = list(connectors.keys())
+connections[last] = get_valid_joints(last, False)
+print(undetermined)
+print(connections[next(iter(undetermined))])
+update_dsu(last)
+# print_mp()
+print(print_time())
+print(end_loop_len, dsu.size[loop_rep(0)])
+
